@@ -34,7 +34,8 @@ pub fn measure() -> Result<String> {
         .input_devices()?
         .find(|d| {
             d.description()
-                .is_ok_and(|x| x.name().contains("Wireless microphone"))
+                // The A1 capitalizes it differently from the M2.
+                .is_ok_and(|x| x.name().to_lowercase().contains("wireless microphone"))
         })
         .context("Windows has no input device named Wireless microphone")?;
     let supported = device.default_input_config()?;

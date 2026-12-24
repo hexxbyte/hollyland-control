@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod a1;
 mod config;
 mod device;
 mod hotkey;
@@ -21,7 +22,8 @@ use wxdragon::timer::Timer;
 
 static HOTKEY_PRESSED: AtomicBool = AtomicBool::new(false);
 
-const NOISE: [&str; 3] = ["Off", "Weak", "Strong"];
+const M2_NOISE: [&str; 3] = ["Off", "Weak", "Strong"];
+const A1_NOISE: [&str; 4] = ["Off", "Weak", "Medium", "Strong"];
 const VOLUME: [&str; 6] = ["1 (quietest)", "2", "3", "4", "5", "6 (loudest)"];
 const OFF_ON: [&str; 2] = ["Off", "On"];
 
@@ -193,10 +195,13 @@ impl Settings {
 fn build() {
     let frame = Frame::builder()
         .with_title("Hollyland Control")
-        .with_size(Size::new(460, 620))
+        .with_size(Size::new(460, 640))
         .build();
     let panel = Panel::builder(&frame).build();
+    let columns = BoxSizer::builder(Orientation::Horizontal).build();
     let sizer = BoxSizer::builder(Orientation::Vertical).build();
+    // The A1's own settings go in a second column.
+    let extra_sizer = BoxSizer::builder(Orientation::Vertical).build();
 
     let battery = TextCtrl::builder(&panel)
         .with_style(TextCtrlStyle::MultiLine | TextCtrlStyle::ReadOnly)
@@ -206,9 +211,20 @@ fn build() {
     battery.set_value("Looking for the receiver");
     sizer.add(&battery, 0, SizerFlag::Expand | SizerFlag::All, 8);
 
-    let (_, noise) = labelled_choice(&panel, &sizer, "Noise cancellation", &NOISE);
+    let (_, noise) = labelled_choice(&panel, &sizer, "Noise cancellation", &M2_NOISE);
     let (_, volume) = labelled_choice(&panel, &sizer, "Mic volume", &VOLUME);
     let (lock_label, lock) = labelled_choice(&panel, &sizer, "Volume lock", &OFF_ON);
+    let extras: Vec<(a1::Control, StaticText, Choice)> = a1::EXTRAS
+        .iter()
+        .map(|&(control, label, items)| {
+            let (text, choice) = labelled_choice(&panel, &extra_sizer, label, items);
+            (control, text, choice)
+        })
+        .collect();
+    for (_, text, choice) in &extras {
+        text.show(false);
+        choice.show(false);
+    }
     let level_button = button(&panel, &sizer, "Check microphone level");
     let info = button(&panel, &sizer, "Device information");
     let hotkeys_button = button(&panel, &sizer, "Hotkeys");
@@ -229,7 +245,9 @@ fn build() {
     lock_label.show(false);
     lock.show(false);
     info.enable(false);
-    panel.set_sizer(sizer, true);
+    columns.add_sizer(&sizer, 1, SizerFlag::Expand, 0);
+    columns.add_sizer(&extra_sizer, 1, SizerFlag::Expand, 0);
+    panel.set_sizer(columns, true);
 
     let device = Rc::new(Device::start());
     let speech = Rc::new(RefCell::new(Speech::new()));
@@ -264,15 +282,31 @@ fn build() {
     let d = device.clone();
     noise.on_selection_changed(move |_| {
         if let Some(i) = noise.get_selection() {
-            d.send(Command::Noise(i as u8));
+            let a1 = d.state.lock().unwrap().a1.is_some();
+            d.send(match a1 {
+                true => Command::A1(a1::Control::Noise, i as u8),
+                false => Command::Noise(i as u8),
+            });
         }
     });
     let d = device.clone();
     volume.on_selection_changed(move |_| {
         if let Some(i) = volume.get_selection() {
-            d.send(Command::Volume(i as u8));
+            let a1 = d.state.lock().unwrap().a1.is_some();
+            d.send(match a1 {
+                true => Command::A1(a1::Control::Volume, i as u8),
+                false => Command::Volume(i as u8),
+            });
         }
     });
+    for &(control, _, choice) in &extras {
+        let d = device.clone();
+        choice.on_selection_changed(move |_| {
+            if let Some(i) = choice.get_selection() {
+                d.send(Command::A1(control, i as u8));
+            }
+        });
+    }
     let d = device.clone();
     lock.on_selection_changed(move |_| {
         if let Some(i) = lock.get_selection() {
@@ -325,6 +359,26 @@ fn build() {
             shown.error = s.error.0;
             announce(&format!("Error: {}.", s.error.1));
             shown.values = Default::default();
+            shown.extras = Default::default();
+        }
+
+        let is_a1 = s.a1.is_some();
+        // Keep the last model's layout while nothing is connected.
+        if s.connected && is_a1 != shown.a1 {
+            shown.a1 = is_a1;
+            noise.clear();
+            let levels: &[&str] = if is_a1 { &A1_NOISE } else { &M2_NOISE };
+            for level in levels {
+                noise.append(level);
+            }
+            for (_, text, choice) in &extras {
+                text.show(is_a1);
+                choice.show(is_a1);
+            }
+            frame.set_size(Size::new(if is_a1 { 760 } else { 460 }, 640));
+            panel.layout();
+            shown.values = Default::default();
+            shown.extras = Default::default();
         }
 
         let hb = s.heartbeat.filter(|_| s.connected);
@@ -339,11 +393,23 @@ fn build() {
         }
         info.enable(s.connected);
 
+        let can_mute = s.units[0].version.as_deref().is_some_and(a1::can_mute);
+        for (control, _, choice) in &extras {
+            let online = |mic: usize| hb.is_some_and(|h| h.mics[mic].is_some());
+            choice.enable(match control {
+                a1::Control::Mute(mic) => can_mute && online(usize::from(*mic)),
+                // As in the phone app, identification needs both mics.
+                a1::Control::Identify => online(0) && online(1),
+                _ => mic_online,
+            });
+        }
+
         // Only move a combo box when the receiver's value changes, or to confirm
         // it after all commands have finished, so typing is never undone midway.
         if s.done != shown.done && s.done == d.sent() {
             shown.done = s.done;
             shown.values = Default::default();
+            shown.extras = Default::default();
         }
         let values = hb.map_or([None; 3], |h| {
             [Some(h.noise), Some(h.volume), Some(u8::from(h.voice_lock))]
@@ -359,6 +425,15 @@ fn build() {
                 {
                     choice.set_selection(u32::from(v));
                     *old = value;
+                }
+            }
+            if let Some(status) = s.a1.as_deref().filter(|_| s.connected) {
+                for ((control, _, choice), old) in extras.iter().zip(&mut shown.extras) {
+                    let value = Some(a1::value(status, *control));
+                    if *old != value {
+                        choice.set_selection(u32::from(a1::value(status, *control)));
+                        *old = value;
+                    }
                 }
             }
         }
@@ -380,6 +455,8 @@ fn build() {
 #[derive(Default)]
 struct Shown {
     values: [Option<u8>; 3],
+    extras: [Option<u8>; a1::EXTRAS.len()],
+    a1: bool,
     done: u64,
     error: u64,
 }

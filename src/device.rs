@@ -1,5 +1,6 @@
 //! USB link to the receiver. All transfers happen on one worker thread.
 
+use crate::a1;
 use crate::protocol::{self as p, Heartbeat};
 use anyhow::{Context, Result, anyhow, bail};
 use nusb::transfer::{Buffer, In, Interrupt, Out};
@@ -24,6 +25,8 @@ pub enum Command {
     /// 0 to 5.
     Volume(u8),
     VoiceLock(bool),
+    /// A choice on the A1, whose settings differ from the M2's.
+    A1(a1::Control, u8),
 }
 
 #[derive(Debug, Clone, Default)]
@@ -42,6 +45,8 @@ pub struct Snapshot {
     pub units: [Unit; 3],
     pub has_voice_lock: bool,
     pub has_noise_switch: bool,
+    /// The A1's status reply, if the receiver is an A1.
+    pub a1: Option<Vec<u8>>,
     /// Commands finished, so the window knows when its choices are confirmed.
     pub done: u64,
     /// Latest command failure, with a counter so repeats are announced too.
@@ -78,14 +83,77 @@ impl Device {
     }
 }
 
-struct Link {
+/// Whichever receiver is plugged in.
+enum Link {
+    M2(M2),
+    A1(a1::Link),
+}
+
+impl Link {
+    fn open() -> Result<Option<Link>> {
+        let m2 = M2::open();
+        if let Ok(Some(link)) = m2 {
+            return Ok(Some(Link::M2(link)));
+        }
+        match a1::Link::open()? {
+            Some(link) => Ok(Some(Link::A1(link))),
+            None => m2.map(|_| None),
+        }
+    }
+
+    fn poll(&mut self, state: &Mutex<Snapshot>) -> Result<()> {
+        match self {
+            Link::M2(link) => link.poll(state),
+            Link::A1(link) => poll_a1(link, state),
+        }
+    }
+
+    fn run(&mut self, command: Command) -> Result<()> {
+        match (self, command) {
+            (Link::A1(link), Command::A1(control, choice)) => link.set(control, choice),
+            (Link::M2(link), command) => link.run(command),
+            _ => bail!("the receiver was changed; try again"),
+        }
+    }
+}
+
+fn poll_a1(link: &a1::Link, state: &Mutex<Snapshot>) -> Result<()> {
+    let status = link.status()?;
+    let hb = a1::heartbeat(&status);
+    let (old, mut units) = {
+        let s = state.lock().unwrap();
+        (s.heartbeat, s.units.clone())
+    };
+    for (i, unit) in units.iter_mut().enumerate() {
+        let online = i == 0 || hb.mics[i - 1].is_some();
+        let was_online = old.is_some_and(|h| i == 0 || h.mics[i - 1].is_some());
+        if !online {
+            *unit = Unit::default();
+        } else if !was_online || unit.version.is_none() {
+            let (version, serial) = link.unit(i as u8);
+            *unit = Unit { version, serial };
+        }
+    }
+
+    let mut s = state.lock().unwrap();
+    s.connected = true;
+    s.problem = None;
+    s.heartbeat = Some(hb);
+    s.units = units;
+    s.has_noise_switch = true;
+    s.has_voice_lock = false;
+    s.a1 = Some(status);
+    Ok(())
+}
+
+struct M2 {
     output: Endpoint<Interrupt, Out>,
     input: Endpoint<Interrupt, In>,
     product: u16,
 }
 
-impl Link {
-    fn open() -> Result<Option<Link>> {
+impl M2 {
+    fn open() -> Result<Option<M2>> {
         let Some(info) = nusb::list_devices()
             .wait()?
             .find(|d| d.vendor_id() == VENDOR && PRODUCTS.contains(&d.product_id()))
@@ -97,7 +165,7 @@ impl Link {
             "cannot claim the receiver's control interface. It needs the WinUSB driver \
              (see README), and only one program can use it at a time",
         )?;
-        Ok(Some(Link {
+        Ok(Some(M2 {
             output: interface.endpoint(0x03)?,
             input: interface.endpoint(0x82)?,
             product: info.product_id(),
@@ -206,6 +274,7 @@ impl Link {
                     bail!("the receiver did not change the volume lock");
                 }
             }
+            Command::A1(..) => bail!("the receiver was changed; try again"),
         }
         Ok(())
     }
