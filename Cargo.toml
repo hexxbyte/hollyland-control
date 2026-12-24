@@ -1,0 +1,17 @@
+[package]
+name = "hollyland-control"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+anyhow = "1.0.105"
+cpal = "0.18.2"
+nusb = "0.2.10"
+prismer = { version = "0.1.7", features = ["static"] }
+serde = { version = "1.0.230", features = ["derive"] }
+toml = "1.2.3"
+wx-utils = { version = "0.5.3", features = ["global-hotkeys", "shortcuts"] }
+wxdragon = "0.9.25"
+
+[build-dependencies]
+embed-manifest = "1.4"
