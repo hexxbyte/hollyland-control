@@ -17,10 +17,12 @@ use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use wx_utils::shortcuts::prompt_for_shortcuts;
+use wx_utils::tray::{Tray, Visibility};
 use wxdragon::prelude::*;
 use wxdragon::timer::Timer;
 
 static HOTKEY_PRESSED: AtomicBool = AtomicBool::new(false);
+static EXIT_PICKED: AtomicBool = AtomicBool::new(false);
 
 const M2_NOISE: [&str; 3] = ["Off", "Weak", "Strong"];
 const A1_NOISE: [&str; 4] = ["Off", "Weak", "Medium", "Strong"];
@@ -338,11 +340,43 @@ fn build() {
         }
     });
 
+    // Escape hides the window in the tray, where the icon brings it back.
+    let visibility = Rc::new(Visibility::new(frame));
+    let (click, show_hide) = (visibility.clone(), visibility.clone());
+    let tray = Rc::new(
+        Tray::builder("Hollyland Control")
+            .on_click(move || click.come_forward())
+            .on_show_hide(move || show_hide.show_or_hide())
+            .build(&frame),
+    );
+    tray.hide();
+    // Closing from inside the icon's own menu would destroy the icon under it.
+    tray.on_exit(|| EXIT_PICKED.store(true, Ordering::Relaxed));
+    let icon = tray.clone();
+    frame.on_char_hook(move |event| {
+        if let WindowEventData::Keyboard(key) = &event
+            && key.get_key_code() == Some(WXK_ESCAPE)
+        {
+            icon.show();
+            visibility.hide();
+        } else {
+            event.skip(true);
+        }
+    });
+
     // Copy the worker's state into the window.
     let timer = Rc::new(Timer::new(&frame));
     let mut shown = Shown::default();
     let d = device.clone();
     timer.on_tick(move |_| {
+        if EXIT_PICKED.swap(false, Ordering::Relaxed) {
+            frame.close(true);
+            return;
+        }
+        // The icon is only there while the window is not.
+        if frame.is_shown() {
+            tray.hide();
+        }
         if HOTKEY_PRESSED.swap(false, Ordering::Relaxed) {
             say_battery();
         }

@@ -5,6 +5,8 @@ Speech goes through [Prism](https://github.com/accessware/prismer), so it uses y
 
 Press Alt+Shift+H anywhere to hear the battery status while it is running. The Hotkeys button changes this: choose Set Shortcut, then press the combination.
 
+Escape hides the window in the notification area. Select the icon there to bring the window back, or open its menu to exit.
+
 Settings are in `hollyland-control.toml` next to the program, created on first run:
 
     hotkey = "Alt+Shift+H"
