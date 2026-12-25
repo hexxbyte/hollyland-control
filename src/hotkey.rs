@@ -126,7 +126,7 @@ mod tests {
 
 	#[test]
 	fn a_cleared_hotkey_is_saved_as_none_and_registers_nothing() {
-		let config = Config { hotkey: "none".into() };
+		let config = Config { hotkey: "none".into(), ..Config::default() };
 		let (mut hotkey, problem) = Hotkey::new(&config, || {});
 		assert_eq!(problem, None);
 		assert_eq!(hotkey.register(), Ok(()));

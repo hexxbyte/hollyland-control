@@ -1,7 +1,11 @@
-//! Settings, kept in hollyland-control.toml next to the program.
+//! Settings, kept in hollyland-control.toml: next to a portable copy, or in %APPDATA%\HollylandControl once installed.
 
-use std::path::{Path, PathBuf};
+use std::{
+	path::{Path, PathBuf},
+	sync::OnceLock,
+};
 
+use homeport::Homeport;
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -9,16 +13,24 @@ use serde::{Deserialize, Serialize};
 pub struct Config {
 	/// Speaks the battery from anywhere, written like "Alt+Shift+H".
 	pub hotkey: String,
+	/// Looks for a newer build when the program starts.
+	pub check_updates_on_start: bool,
 }
 
 impl Default for Config {
 	fn default() -> Self {
-		Config { hotkey: "Alt+Shift+H".into() }
+		Config { hotkey: "Alt+Shift+H".into(), check_updates_on_start: true }
 	}
 }
 
-pub fn path() -> std::io::Result<PathBuf> {
-	Ok(std::env::current_exe()?.with_file_name("hollyland-control.toml"))
+/// How the program was installed, which decides where its files are. `HOLLYLAND_CONTROL_CONFIG_DIR` overrides the folder.
+pub fn home() -> &'static Homeport {
+	static HOME: OnceLock<Homeport> = OnceLock::new();
+	HOME.get_or_init(|| Homeport::new("HollylandControl").with_config_override("HOLLYLAND_CONTROL_CONFIG_DIR"))
+}
+
+pub fn path() -> PathBuf {
+	home().config_dir().join("hollyland-control.toml")
 }
 
 impl Config {
@@ -38,6 +50,9 @@ impl Config {
 
 	pub fn save(&self, file: &Path) -> std::io::Result<()> {
 		let text = toml::to_string(self).map_err(std::io::Error::other)?;
+		if let Some(folder) = file.parent() {
+			std::fs::create_dir_all(folder)?;
+		}
 		std::fs::write(file, text)
 	}
 }
@@ -52,7 +67,10 @@ mod tests {
 		let _ = std::fs::remove_file(&file);
 
 		assert_eq!(Config::load(&file), Ok(Config::default()));
-		assert_eq!(std::fs::read_to_string(&file).unwrap(), "hotkey = \"Alt+Shift+H\"\n");
+		assert_eq!(
+			std::fs::read_to_string(&file).unwrap(),
+			"hotkey = \"Alt+Shift+H\"\ncheck_updates_on_start = true\n"
+		);
 
 		std::fs::write(&file, "hotkey = \"Ctrl+F5\"\n").unwrap();
 		assert_eq!(Config::load(&file).unwrap().hotkey, "Ctrl+F5");

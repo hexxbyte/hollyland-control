@@ -1,0 +1,84 @@
+name: Latest build
+
+# Every push to master replaces the single `latest` release, which the updater compares its own commit against.
+on:
+  push:
+    branches: [master]
+  workflow_dispatch:
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: windows-latest
+          - arch: arm64
+            runner: windows-11-arm
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo run -p xtask --release --locked -- release
+        env:
+          MINISIGN_KEY: ${{ secrets.MINISIGN_KEY }}
+          MINISIGN_PASSWORD: ${{ secrets.MINISIGN_PASSWORD }}
+      # The updater refuses unsigned downloads, so never publish a build without its signatures.
+      - name: Check the files are signed
+        shell: bash
+        run: |
+          test -f target/release/hollyland-control-${{ matrix.arch }}.zip.minisig
+          test -f target/release/hollyland-control_setup-${{ matrix.arch }}.exe.minisig
+      - uses: actions/upload-artifact@v7
+        with:
+          name: hollyland-control-${{ matrix.arch }}
+          path: |
+            target/release/hollyland-control-${{ matrix.arch }}.zip
+            target/release/hollyland-control-${{ matrix.arch }}.zip.minisig
+            target/release/hollyland-control_setup-${{ matrix.arch }}.exe
+            target/release/hollyland-control_setup-${{ matrix.arch }}.exe.minisig
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    # Two runs publishing at once would mix their files, so they queue instead.
+    concurrency:
+      group: latest-release
+      cancel-in-progress: false
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      # A queued run whose commit has since been superseded would replace the newer build.
+      - name: Check this is still the head of master
+        id: freshness
+        run: |
+          head=$(gh api "repos/${{ github.repository }}/commits/master" --jq .sha)
+          if [ "$head" = "${{ github.sha }}" ]; then
+            echo "current=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "current=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::master has moved on to $head, leaving the release to that build"
+          fi
+      # The updater reads these lines: newest first, a seven character hash, then the message.
+      - name: Write release notes
+        if: steps.freshness.outputs.current == 'true'
+        run: git log --abbrev=7 --max-count=50 --pretty=format:"- %h %s" > notes.md
+      - name: Publish the latest build
+        if: steps.freshness.outputs.current == 'true'
+        run: |
+          gh release delete latest --cleanup-tag --yes || true
+          gh release create latest dist/* --latest --target "${{ github.sha }}" --title "Latest build" --notes-file notes.md

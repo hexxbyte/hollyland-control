@@ -1,0 +1,32 @@
+[Setup]
+AppName=Hollyland Control
+AppPublisher=Jonathan Rodriguez
+AppVersion=@PROJECT_VERSION@
+AppPublisherURL=https://github.com/hexxbyte/hollyland-control
+DefaultDirName={autopf}\Hollyland Control
+DisableProgramGroupPage=yes
+DisableDirPage=yes
+OutputDir=.
+OutputBaseFilename=hollyland-control_setup-@ARCH_SUFFIX@
+Compression=lzma2
+SolidCompression=yes
+WizardStyle=modern
+UninstallDisplayIcon={app}\hollyland-control.exe
+ArchitecturesAllowed=@ARCH_ALLOWED@
+ArchitecturesInstallIn64BitMode=@ARCH_MODE@
+
+[Files]
+Source: "hollyland-control.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "readme.html"; DestDir: "{app}"; Flags: ignoreversion
+
+[Tasks]
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"
+Name: "startmenuicon"; Description: "Create a &Start menu shortcut"; Flags: unchecked
+
+[Icons]
+Name: "{autodesktop}\Hollyland Control"; Filename: "{app}\hollyland-control.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Hollyland Control"; Filename: "{app}\hollyland-control.exe"; Tasks: startmenuicon
+Name: "{autoprograms}\Hollyland Control User Manual"; Filename: "{app}\readme.html"; Tasks: startmenuicon
+
+[Run]
+Filename: "{app}\hollyland-control.exe"; Description: "{cm:LaunchProgram,Hollyland Control}"; Flags: nowait postinstall skipifsilent

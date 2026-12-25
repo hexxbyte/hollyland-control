@@ -7,6 +7,7 @@ mod hotkey;
 mod level;
 mod protocol;
 mod speech;
+mod updater;
 
 use std::{
 	cell::RefCell,
@@ -102,8 +103,7 @@ fn show_text(parent: &Frame, title: &str, text: &str) {
 
 /// The settings file and the hotkey it holds.
 struct Settings {
-	/// None if the program's own path is unknown.
-	file: Option<std::path::PathBuf>,
+	file: std::path::PathBuf,
 	config: Config,
 	hotkey: Hotkey,
 }
@@ -111,12 +111,8 @@ struct Settings {
 impl Settings {
 	/// Also returns why the defaults are in use, if the file could not be used.
 	fn load() -> (Self, Option<String>) {
-		let file = config::path().ok();
-		let loaded = match &file {
-			Some(f) => Config::load(f),
-			None => Err("the program's folder is unknown".into()),
-		};
-		let (config, problem) = match loaded {
+		let file = config::path();
+		let (config, problem) = match Config::load(&file) {
 			Ok(config) => (config, None),
 			Err(e) => (Config::default(), Some(format!("Could not use the settings file: {e}."))),
 		};
@@ -126,8 +122,7 @@ impl Settings {
 
 	fn save(&mut self) -> std::io::Result<()> {
 		self.config.hotkey = self.hotkey.saved_form();
-		let file = self.file.as_ref().ok_or_else(|| std::io::Error::other("no settings file"))?;
-		self.config.save(file)
+		self.config.save(&self.file)
 	}
 
 	/// Shows the shortcuts dialog. Returns what to announce, if anything changed.
@@ -157,7 +152,7 @@ impl Settings {
 }
 
 fn build() {
-	let frame = Frame::builder().with_title("Hollyland Control").with_size(Size::new(460, 640)).build();
+	let frame = Frame::builder().with_title("Hollyland Control").with_size(Size::new(460, 680)).build();
 	let panel = Panel::builder(&frame).build();
 	let columns = BoxSizer::builder(Orientation::Horizontal).build();
 	let sizer = BoxSizer::builder(Orientation::Vertical).build();
@@ -189,6 +184,7 @@ fn build() {
 	let level_button = button(&panel, &sizer, "Check microphone level");
 	let info = button(&panel, &sizer, "Device information");
 	let hotkeys_button = button(&panel, &sizer, "Hotkeys");
+	let update_button = button(&panel, &sizer, "Check for updates");
 	let status_label = StaticText::builder(&panel).with_label("Last message").build();
 	let status = TextCtrl::builder(&panel).with_style(TextCtrlStyle::ReadOnly).build();
 	sizer.add(&status_label, 0, SizerFlag::Left | SizerFlag::Right | SizerFlag::Top, 8);
@@ -229,7 +225,9 @@ fn build() {
 	if let Some(message) = loaded.hotkey.register().err().or(problem) {
 		announce(&message);
 	}
+	let check_on_start = loaded.config.check_updates_on_start;
 	let settings = Rc::new(RefCell::new(loaded));
+	update_button.on_click(move |_| updater::check(&frame, false));
 
 	let d = device.clone();
 	noise.on_selection_changed(move |_| {
@@ -359,7 +357,7 @@ fn build() {
 				text.show(is_a1);
 				choice.show(is_a1);
 			}
-			frame.set_size(Size::new(if is_a1 { 760 } else { 460 }, 640));
+			frame.set_size(Size::new(if is_a1 { 760 } else { 460 }, 680));
 			panel.layout();
 			shown.values = Default::default();
 			shown.extras = Default::default();
@@ -428,6 +426,10 @@ fn build() {
 	frame.show(true);
 	frame.centre();
 	battery.set_focus();
+	ship_shape::ui::bring_to_front_after_update(&frame);
+	if check_on_start {
+		updater::check(&frame, true);
+	}
 }
 
 #[derive(Default)]

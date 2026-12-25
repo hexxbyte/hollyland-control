@@ -3,16 +3,22 @@ name = "hollyland-control"
 version = "0.1.0"
 edition = "2024"
 
+[workspace]
+members = ["xtask"]
+
 [dependencies]
 anyhow = "1.0.105"
 cpal = "0.18.2"
 hidapi = { version = "2.6.7", default-features = false, features = ["windows-native"] }
+homeport = "0.1.0"
 nusb = "0.2.10"
 prismer = { version = "0.1.7", features = ["static"] }
 serde = { version = "1.0.230", features = ["derive"] }
+ship-shape = "0.6.1"
 toml = "1.2.3"
 wx-utils = { version = "0.5.3", features = ["global-hotkeys", "shortcuts", "tray"] }
 wxdragon = { version = "0.9.25", default-features = false }
 
 [build-dependencies]
 embed-manifest = "1.4"
+shipfitter = { version = "0.2.7", features = ["docs"] }
