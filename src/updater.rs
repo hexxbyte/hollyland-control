@@ -29,11 +29,11 @@ pub fn check(parent: &Frame, silent: bool) {
 		"hollyland-control",
 		"Hollyland Control",
 		MINISIGN_KEY,
-		env!("CARGO_PKG_VERSION"),
+		env!("HOLLYLAND_CONTROL_SHORT_HASH"),
 	)
 	.with_commit(env!("HOLLYLAND_CONTROL_COMMIT_HASH"))
 	.with_install_kind(kind)
-	.with_user_agent(concat!("HollylandControl/", env!("CARGO_PKG_VERSION")))
+	.with_user_agent(concat!("HollylandControl/", env!("HOLLYLAND_CONTROL_SHORT_HASH")))
 	.with_asset_suffix(ASSET_SUFFIX);
 	let trigger = if silent { CheckTrigger::Automatic } else { CheckTrigger::Manual };
 	// ship-shape calls a rolling release its dev channel.

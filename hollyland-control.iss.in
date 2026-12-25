@@ -1,7 +1,7 @@
 [Setup]
 AppName=Hollyland Control
+AppVerName=Hollyland Control
 AppPublisher=Jonathan Rodriguez
-AppVersion=@PROJECT_VERSION@
 AppPublisherURL=https://github.com/hexxbyte/hollyland-control
 DefaultDirName={autopf}\Hollyland Control
 DisableProgramGroupPage=yes
