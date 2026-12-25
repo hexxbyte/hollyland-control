@@ -46,3 +46,14 @@ The Lark A1 has no volume lock, adds a medium noise cancellation level, and also
 - Automatic power off and indicator light
 
 For the phone speaker setting and firmware updates, use the phone app.
+
+The hooks and formatting also need the nightly toolchain's rustfmt. Set up the pre-commit hooks once:
+
+    cargo install prek
+    prek install
+
+They run these checks:
+
+    cargo +nightly fmt --all --check
+    cargo clippy --workspace --all-targets -- -D warnings
+    cargo test --workspace
